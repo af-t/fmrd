@@ -1,0 +1,87 @@
+#!/system/bin/sh
+set -eu
+
+KO_DIR=$(dirname "$0")
+KO="$KO_DIR/fmrv.ko"
+KPTR=/proc/sys/kernel/kptr_restrict
+
+valid_addr() {
+	[ -n "$1" ] && [ "$1" != "0x0000000000000000" ]
+}
+
+[ "$(id -u)" = "0" ] || { echo "must run as root" >&2; exit 1; }
+[ -f "$KO" ] || { echo "$KO not found" >&2; exit 1; }
+
+kptr_old=$(cat "$KPTR")
+restore_kptr() {
+	echo "$kptr_old" > "$KPTR"
+}
+trap restore_kptr EXIT INT TERM
+
+echo 0 > "$KPTR"
+filename_lookup=$(awk '$3 == "filename_lookup" { print "0x" $1; exit }' /proc/kallsyms)
+do_filp_open=$(awk '$3 == "do_filp_open" { print "0x" $1; exit }' /proc/kallsyms)
+filename_create=$(awk '$3 == "filename_create" { print "0x" $1; exit }' /proc/kallsyms)
+lookup_one_qstr_excl=$(awk '$3 == "lookup_one_qstr_excl" { print "0x" $1; exit }' /proc/kallsyms)
+complete_walk=$(awk '$3 == "complete_walk" { print "0x" $1; exit }' /proc/kallsyms)
+vfs_getattr=$(awk '$3 == "vfs_getattr" { print "0x" $1; exit }' /proc/kallsyms)
+vfs_getattr_nosec=$(awk '$3 == "vfs_getattr_nosec" { print "0x" $1; exit }' /proc/kallsyms)
+inode_permission=$(awk '$3 == "inode_permission" { print "0x" $1; exit }' /proc/kallsyms)
+getpriority=$(awk '$3 == "__arm64_sys_getpriority" { print "0x" $1; exit }' /proc/kallsyms)
+getuid=$(awk '$3 == "__arm64_sys_getuid" { print "0x" $1; exit }' /proc/kallsyms)
+data_adb_ino=$(stat -c %i /data/adb 2>/dev/null || echo 0)
+restore_kptr
+trap - EXIT INT TERM
+
+valid_addr "$filename_lookup" || { echo "cannot resolve filename_lookup" >&2; exit 1; }
+valid_addr "$getuid" || { echo "cannot resolve __arm64_sys_getuid" >&2; exit 1; }
+
+rmmod fmrv 2>/dev/null || true
+
+set -- "$KO" "filename_lookup_addr=$filename_lookup" "getuid_addr=$getuid"
+valid_addr "$do_filp_open" && set -- "$@" "do_filp_open_addr=$do_filp_open"
+valid_addr "$filename_create" && set -- "$@" "filename_create_addr=$filename_create"
+valid_addr "$lookup_one_qstr_excl" && set -- "$@" "lookup_one_qstr_excl_addr=$lookup_one_qstr_excl"
+valid_addr "$complete_walk" && set -- "$@" "complete_walk_addr=$complete_walk"
+valid_addr "$vfs_getattr" && valid_addr "$vfs_getattr_nosec" && set -- "$@" \
+	"vfs_getattr_addr=$vfs_getattr" "vfs_getattr_nosec_addr=$vfs_getattr_nosec"
+valid_addr "$inode_permission" && set -- "$@" "inode_permission_addr=$inode_permission"
+[ "$data_adb_ino" != "0" ] && set -- "$@" "data_adb_ino=$data_adb_ino"
+valid_addr "$getpriority" && set -- "$@" "getpriority_addr=$getpriority"
+
+nameidata_flags_off=${NAMEIDATA_FLAGS_OFF:-}
+if [ -z "$nameidata_flags_off" ] && [ -r /sys/kernel/btf/vmlinux ] && command -v python3 >/dev/null 2>&1; then
+	nameidata_flags_off=$(python3 -c '
+import struct, sys
+try:
+    data = open("/sys/kernel/btf/vmlinux", "rb").read()
+    magic, ver, flags, hdr_len, type_off, type_len, str_off, str_len = struct.unpack_from("<HBBIIIII", data, 0)
+    blob = data[hdr_len + type_off:hdr_len + type_off + type_len]
+    strings = data[hdr_len + str_off:hdr_len + str_off + str_len]
+    def s(o): return strings[o:strings.find(b"\x00", o)].decode("utf-8", "replace")
+    off = 0
+    while off < len(blob):
+        name_off, info, size = struct.unpack_from("<III", blob, off)
+        off += 12
+        kind, kflag, vlen = (info >> 24) & 0x1F, info >> 31, info & 0xFFFF
+        if kind in (4, 5) and s(name_off) == "nameidata":
+            for _ in range(vlen):
+                m_name, _, m_off = struct.unpack_from("<III", blob, off)
+                off += 12
+                if s(m_name) == "flags":
+                    print(hex((m_off & 0xFFFFFF if kflag else m_off) // 8))
+                    sys.exit(0)
+            break
+        elif kind in (4, 5): off += 12 * vlen
+        elif kind in (1, 14, 17): off += 4
+        elif kind in (3, 7, 8, 9, 10, 12, 16): off += 12
+        elif kind in (6, 13, 15): off += 8 * vlen
+        elif kind == 19: off += 12 * vlen
+except Exception: pass
+' 2>/dev/null || true)
+fi
+[ -n "$nameidata_flags_off" ] && set -- "$@" "nameidata_flags_off=$nameidata_flags_off"
+[ -n "${NAMEIDATA_DENTRY_OFF:-}" ] && set -- "$@" "nameidata_dentry_off=$NAMEIDATA_DENTRY_OFF"
+
+insmod "$@"
+echo "fmrv loaded: dynamic ZWT + devpts + task visibility isolation active"

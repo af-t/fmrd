@@ -1,0 +1,17 @@
+# Kernel LKM build output
+*.o
+*.ko
+*.mod
+*.mod.c
+*.mod.o
+.*.cmd
+modules.order
+Module.symvers
+Module.markers
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Device dumps and local scratch
+/scratch/
