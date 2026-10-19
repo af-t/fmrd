@@ -1,4 +1,4 @@
-obj-m += src/fmrv.o
+obj-m += src/fmrd.o
 
 ccflags-y += -fno-stack-protector
 

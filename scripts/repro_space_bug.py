@@ -28,7 +28,7 @@ test_file = os.path.join(target_dir, "test file with space.txt")
 
 try:
     with open(test_file, "w") as f:
-        f.write("FMRV_SPACE_TEST\n")
+        f.write("FMRD_SPACE_TEST\n")
     os.chown(test_file, APP_UID, APP_UID)
     os.chmod(test_file, 0o666)
 except Exception as e:

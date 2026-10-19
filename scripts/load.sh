@@ -2,7 +2,7 @@
 set -eu
 
 KO_DIR=$(dirname "$0")
-KO="$KO_DIR/fmrv.ko"
+KO="$KO_DIR/fmrd.ko"
 KPTR=/proc/sys/kernel/kptr_restrict
 
 valid_addr() {
@@ -36,7 +36,7 @@ trap - EXIT INT TERM
 valid_addr "$filename_lookup" || { echo "cannot resolve filename_lookup" >&2; exit 1; }
 valid_addr "$getuid" || { echo "cannot resolve __arm64_sys_getuid" >&2; exit 1; }
 
-rmmod fmrv 2>/dev/null || true
+rmmod fmrd 2>/dev/null || true
 
 set -- "$KO" "filename_lookup_addr=$filename_lookup" "getuid_addr=$getuid"
 valid_addr "$do_filp_open" && set -- "$@" "do_filp_open_addr=$do_filp_open"
@@ -84,4 +84,4 @@ fi
 [ -n "${NAMEIDATA_DENTRY_OFF:-}" ] && set -- "$@" "nameidata_dentry_off=$NAMEIDATA_DENTRY_OFF"
 
 insmod "$@"
-echo "fmrv loaded: dynamic ZWT + devpts + task visibility isolation active"
+echo "fmrd loaded: dynamic ZWT + devpts + task visibility isolation active"

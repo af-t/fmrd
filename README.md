@@ -1,0 +1,32 @@
+# fmrd - Fix My Root Detection
+
+An arm64 GKI (Android 16, kernel 6.12) loadable kernel module that closes the
+leaks root-hiding detection apps rely on. Loaded as device root, it answers
+detection probes from untrusted apps (UID >= 10000) the way a clean, unrooted
+device would, while UIDs below 10000 (system, root) pass through untouched.
+
+## What it does
+
+Hiding root still leaves kernel-level traces that detector apps probe for. The
+module attaches kprobes to a handful of filesystem and syscall paths and makes
+those traces invisible to untrusted callers, with no package whitelist and no
+per-app configuration.
+
+## Leaks fixed today
+
+- **Package data isolation:** lookups of `Android/data|obb|media/<pkg>`,
+  `/data/data/<pkg>`, and `/data/user/<n>/<pkg>` return `-ENOENT` instead of
+  `-EACCES` when any path segment carries zero-width or non-ASCII bytes. Blocks
+  the Unicode-ZWC `EACCES` vs `ENOENT` oracle and directory-level FUSE bypasses.
+- **`/data/adb` residue isolation:** read, create, traversal, and getattr on
+  `/data/adb` are intercepted across `filename_lookup`, `do_filp_open`,
+  `filename_create`, `lookup_one_qstr_excl`, `complete_walk`,
+  `inode_permission`, and `vfs_getattr`. Untrusted reads return `-ENOENT` and
+  exact creates return `-EACCES`, which also removes the SELinux audit AVC
+  denial leak.
+- **Devpts root PTY spoofing:** `getattr` on root-owned devpts PTYs reports
+  uid/gid 1000 to untrusted callers, hiding the "found root PTY" signal and its
+  AVC leak.
+- **Task visibility:** `getpriority(PRIO_USER, <uid>)` for a foreign
+  app-range uid returns `-ESRCH`, so hidden apps are not revealed through the
+  UID-versus-PackageManager cross-check.

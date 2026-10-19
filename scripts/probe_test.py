@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Automated probe test suite for fmrv LKM.
+Automated probe test suite for fmrd LKM.
 Tests all detection vectors, oracle leaks, traversal tricks, and false positive checks.
 Run directly in Termux as untrusted user (UID >= 10000).
 """
@@ -42,7 +42,7 @@ def check(description, func, expected_errno=None, should_succeed=False):
         print(f"[{RED}FAIL{RESET}] {description} (unexpected exception: {e})")
         failed += 1
 
-print(f"{YELLOW}=== Starting fmrv Probe Test Suite (UID {os.getuid()}) ==={RESET}\n")
+print(f"{YELLOW}=== Starting fmrd Probe Test Suite (UID {os.getuid()}) ==={RESET}\n")
 
 # 1. Absolute & Normalized lookups on /data/adb (must return ENOENT)
 print(f"{YELLOW}--- 1. Read / Stat Isolation ---{RESET}")

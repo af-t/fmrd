@@ -619,7 +619,7 @@ static int register_addr_probe(struct kprobe* kp, unsigned long addr, const char
     return 0;
 }
 
-static int __init fmrv_init(void) {
+static int __init fmrd_init(void) {
     int ret;
 
     pr_info("dynamic ZWT isolation active\n");
@@ -687,7 +687,7 @@ err_do_filp_open:
     return ret;
 }
 
-static void __exit fmrv_exit(void) {
+static void __exit fmrd_exit(void) {
     if (getpriority_addr) unregister_kprobe(&kp_getpriority);
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
     if (vfs_getattr_addr && vfs_getattr_nosec_addr) unregister_kprobe(&kp_vfs_getattr);
@@ -698,8 +698,8 @@ static void __exit fmrv_exit(void) {
     unregister_kprobe(&kp_filename_lookup);
 }
 
-module_init(fmrv_init);
-module_exit(fmrv_exit);
+module_init(fmrd_init);
+module_exit(fmrd_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION(

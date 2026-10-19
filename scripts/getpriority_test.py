@@ -40,7 +40,7 @@ def drop_to(uid):
 def module_loaded():
     try:
         with open("/proc/modules") as handle:
-            return any(line.startswith("fmrv ") for line in handle)
+            return any(line.startswith("fmrd ") for line in handle)
     except OSError:
         return False
 
@@ -54,7 +54,7 @@ if child == 0:
 drop_to(CALLER_UID)
 time.sleep(1.0)
 
-print("fmrv loaded: %s" % module_loaded())
+print("fmrd loaded: %s" % module_loaded())
 print("caller uid=%d, target child uid=%d pid=%d" % (
     raw(SYS_getuid)[0], TARGET_UID, child))
 value, error = raw(SYS_getpriority, PRIO_USER, TARGET_UID)
