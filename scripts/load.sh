@@ -3,6 +3,7 @@ set -eu
 
 KO_DIR=$(dirname "$0")
 KO="$KO_DIR/fmrd.ko"
+[ -f "$KO" ] || KO="$KO_DIR/../src/fmrd.ko"
 KPTR=/proc/sys/kernel/kptr_restrict
 
 valid_addr() {

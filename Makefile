@@ -1,4 +1,5 @@
 obj-m += src/fmrd.o
+src/fmrd-y := src/fmrd_main.o src/hook_adb.o src/hook_devpts.o src/hook_getprio.o src/fuse_zwtfix.o
 
 ccflags-y += -fno-stack-protector
 

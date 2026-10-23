@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-2.0
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+
+#include <asm/ptrace.h>
+#include <linux/kernel.h>
+#include <linux/kprobes.h>
+#include <linux/module.h>
+
+#include "common.h"
+
+static unsigned long filename_lookup_addr;
+static unsigned long do_filp_open_addr;
+static unsigned long getpriority_addr;
+static unsigned long getuid_addr;
+static unsigned long inode_permission_addr;
+static unsigned long filename_create_addr;
+static unsigned long lookup_one_qstr_excl_addr;
+static unsigned long complete_walk_addr;
+static unsigned long vfs_getattr_addr;
+
+module_param(filename_lookup_addr, ulong, 0000);
+module_param(do_filp_open_addr, ulong, 0000);
+module_param(vfs_getattr_addr, ulong, 0000);
+module_param(vfs_getattr_nosec_addr, ulong, 0000);
+module_param(getpriority_addr, ulong, 0000);
+module_param(getuid_addr, ulong, 0000);
+module_param(inode_permission_addr, ulong, 0000);
+module_param(filename_create_addr, ulong, 0000);
+module_param(lookup_one_qstr_excl_addr, ulong, 0000);
+module_param(complete_walk_addr, ulong, 0000);
+module_param(data_adb_ino, ulong, 0000);
+module_param(nameidata_dentry_off, ulong, 0000);
+module_param(nameidata_flags_off, ulong, 0000);
+
+noinline __nocfi unsigned int kernel_getuid(const struct pt_regs* regs) {
+    long (*fn)(const struct pt_regs*) = (void*)getuid_addr;
+
+    return (unsigned int)fn(regs);
+}
+
+int hijack_call(struct pt_regs* regs, unsigned long stub) {
+    regs->pc = stub;
+    regs->pstate &= ~PSR_BTYPE_MASK;
+    return 1;
+}
+
+static int register_addr_probe(struct kprobe* kp, unsigned long addr, const char* name) {
+    int ret;
+
+    kp->addr = (kprobe_opcode_t*)addr;
+    ret = register_kprobe(kp);
+    if (ret == -EINVAL) {
+        pr_info("%s probe retrying at %s+4\n", name, name);
+        kp->addr = (kprobe_opcode_t*)(addr + 4);
+        ret = register_kprobe(kp);
+    }
+    if (ret) {
+        pr_err("%s probe registration failed: %d\n", name, ret);
+        return ret;
+    }
+    pr_info("%s probe registered\n", name);
+    return 0;
+}
+
+static int __init fmrd_init(void) {
+    int ret;
+
+    pr_info("dynamic ZWT isolation active\n");
+
+    if (!filename_lookup_addr || !getuid_addr) {
+        pr_err("filename_lookup_addr/getuid_addr parameters are required\n");
+        return -EINVAL;
+    }
+
+    ret = register_addr_probe(&kp_filename_lookup, filename_lookup_addr, "filename_lookup");
+    if (ret) return ret;
+
+    if (do_filp_open_addr) {
+        ret = register_addr_probe(&kp_do_filp_open, do_filp_open_addr, "do_filp_open");
+        if (ret) goto err_do_filp_open;
+    }
+
+    if (filename_create_addr) {
+        ret = register_addr_probe(&kp_filename_create, filename_create_addr, "filename_create");
+        if (ret) goto err_filename_create;
+    }
+
+    if (lookup_one_qstr_excl_addr) {
+        ret = register_addr_probe(&kp_lookup_one_qstr_excl, lookup_one_qstr_excl_addr,
+                                  "lookup_one_qstr_excl");
+        if (ret) goto err_lookup_one_qstr_excl;
+    }
+
+    if (complete_walk_addr) {
+        ret = register_addr_probe(&kp_complete_walk, complete_walk_addr, "complete_walk");
+        if (ret) goto err_complete_walk;
+    }
+
+    if (vfs_getattr_addr && vfs_getattr_nosec_addr) {
+        ret = register_addr_probe(&kp_vfs_getattr, vfs_getattr_addr, "vfs_getattr");
+        if (ret) goto err_vfs_getattr;
+    }
+
+    if (inode_permission_addr) {
+        ret = register_addr_probe(&kp_inode_permission, inode_permission_addr, "inode_permission");
+        if (ret) goto err_inode_permission;
+    }
+
+    if (getpriority_addr) {
+        ret = register_addr_probe(&kp_getpriority, getpriority_addr, "getpriority");
+        if (ret) goto err_getpriority;
+    }
+
+    return 0;
+
+err_getpriority:
+    if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
+err_inode_permission:
+    if (vfs_getattr_addr && vfs_getattr_nosec_addr) unregister_kprobe(&kp_vfs_getattr);
+err_vfs_getattr:
+    if (complete_walk_addr) unregister_kprobe(&kp_complete_walk);
+err_complete_walk:
+    if (lookup_one_qstr_excl_addr) unregister_kprobe(&kp_lookup_one_qstr_excl);
+err_lookup_one_qstr_excl:
+    if (filename_create_addr) unregister_kprobe(&kp_filename_create);
+err_filename_create:
+    if (do_filp_open_addr) unregister_kprobe(&kp_do_filp_open);
+err_do_filp_open:
+    unregister_kprobe(&kp_filename_lookup);
+    return ret;
+}
+
+static void __exit fmrd_exit(void) {
+    if (getpriority_addr) unregister_kprobe(&kp_getpriority);
+    if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
+    if (vfs_getattr_addr && vfs_getattr_nosec_addr) unregister_kprobe(&kp_vfs_getattr);
+    if (complete_walk_addr) unregister_kprobe(&kp_complete_walk);
+    if (lookup_one_qstr_excl_addr) unregister_kprobe(&kp_lookup_one_qstr_excl);
+    if (filename_create_addr) unregister_kprobe(&kp_filename_create);
+    if (do_filp_open_addr) unregister_kprobe(&kp_do_filp_open);
+    unregister_kprobe(&kp_filename_lookup);
+}
+
+module_init(fmrd_init);
+module_exit(fmrd_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION(
+    "Hide protected lookups, devpts metadata and task visibility from untrusted uids");

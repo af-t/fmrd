@@ -14,10 +14,13 @@ per-app configuration.
 
 ## Leaks fixed today
 
-- **Package data isolation:** lookups of `Android/data|obb|media/<pkg>`,
-  `/data/data/<pkg>`, and `/data/user/<n>/<pkg>` return `-ENOENT` instead of
-  `-EACCES` when any path segment carries zero-width or non-ASCII bytes. Blocks
+- **FUSE package path isolation:** lookups under
+  `Android/data|obb|media/<pkg>` return `-ENOENT` instead of `-EACCES` when
+  any segment up through `<pkg>` carries zero-width or non-ASCII bytes. Blocks
   the Unicode-ZWC `EACCES` vs `ENOENT` oracle and directory-level FUSE bypasses.
+  `/data/data/<pkg>` and `/data/user/<n>/<pkg>` are not filtered: Android 16
+  isolates app data with per-app mountpoints, and the ZWC ambiguity is
+  FUSE-specific.
 - **`/data/adb` residue isolation:** read, create, traversal, and getattr on
   `/data/adb` are intercepted across `filename_lookup`, `do_filp_open`,
   `filename_create`, `lookup_one_qstr_excl`, `complete_walk`,
