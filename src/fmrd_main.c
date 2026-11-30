@@ -17,6 +17,8 @@ static unsigned long filename_create_addr;
 static unsigned long lookup_one_qstr_excl_addr;
 static unsigned long complete_walk_addr;
 static unsigned long vfs_getattr_addr;
+static unsigned long proc_pid_status_addr;
+static unsigned long seq_put_decimal_ull_addr;
 
 module_param(filename_lookup_addr, ulong, 0000);
 module_param(do_filp_open_addr, ulong, 0000);
@@ -28,6 +30,8 @@ module_param(inode_permission_addr, ulong, 0000);
 module_param(filename_create_addr, ulong, 0000);
 module_param(lookup_one_qstr_excl_addr, ulong, 0000);
 module_param(complete_walk_addr, ulong, 0000);
+module_param(proc_pid_status_addr, ulong, 0000);
+module_param(seq_put_decimal_ull_addr, ulong, 0000);
 module_param(data_adb_ino, ulong, 0000);
 module_param(nameidata_dentry_off, ulong, 0000);
 module_param(nameidata_flags_off, ulong, 0000);
@@ -72,8 +76,11 @@ static int __init fmrd_init(void) {
         return -EINVAL;
     }
 
-    ret = register_addr_probe(&kp_filename_lookup, filename_lookup_addr, "filename_lookup");
+    ret = tracer_sysctl_init();
     if (ret) return ret;
+
+    ret = register_addr_probe(&kp_filename_lookup, filename_lookup_addr, "filename_lookup");
+    if (ret) goto err_filename_lookup;
 
     if (do_filp_open_addr) {
         ret = register_addr_probe(&kp_do_filp_open, do_filp_open_addr, "do_filp_open");
@@ -111,8 +118,22 @@ static int __init fmrd_init(void) {
         if (ret) goto err_getpriority;
     }
 
+    if (proc_pid_status_addr && seq_put_decimal_ull_addr) {
+        ret = register_addr_probe(&kp_proc_pid_status, proc_pid_status_addr, "proc_pid_status");
+        if (ret) goto err_proc_pid_status;
+
+        ret = register_addr_probe(&kp_seq_put_decimal_ull, seq_put_decimal_ull_addr,
+                                  "seq_put_decimal_ull");
+        if (ret) goto err_seq_put_decimal_ull;
+    } else if (proc_pid_status_addr || seq_put_decimal_ull_addr) {
+        pr_warn("tracer hooks need both proc_pid_status_addr and seq_put_decimal_ull_addr\n");
+    }
+
     return 0;
 
+err_seq_put_decimal_ull:
+    unregister_kprobe(&kp_proc_pid_status);
+err_proc_pid_status:
 err_getpriority:
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
 err_inode_permission:
@@ -127,10 +148,16 @@ err_filename_create:
     if (do_filp_open_addr) unregister_kprobe(&kp_do_filp_open);
 err_do_filp_open:
     unregister_kprobe(&kp_filename_lookup);
+err_filename_lookup:
+    tracer_sysctl_exit();
     return ret;
 }
 
 static void __exit fmrd_exit(void) {
+    if (proc_pid_status_addr && seq_put_decimal_ull_addr) {
+        unregister_kprobe(&kp_seq_put_decimal_ull);
+        unregister_kprobe(&kp_proc_pid_status);
+    }
     if (getpriority_addr) unregister_kprobe(&kp_getpriority);
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
     if (vfs_getattr_addr && vfs_getattr_nosec_addr) unregister_kprobe(&kp_vfs_getattr);
@@ -139,6 +166,7 @@ static void __exit fmrd_exit(void) {
     if (filename_create_addr) unregister_kprobe(&kp_filename_create);
     if (do_filp_open_addr) unregister_kprobe(&kp_do_filp_open);
     unregister_kprobe(&kp_filename_lookup);
+    tracer_sysctl_exit();
 }
 
 module_init(fmrd_init);

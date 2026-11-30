@@ -25,6 +25,8 @@ do_filp_open=$(awk '$3 == "do_filp_open" { print "0x" $1; exit }' /proc/kallsyms
 filename_create=$(awk '$3 == "filename_create" { print "0x" $1; exit }' /proc/kallsyms)
 lookup_one_qstr_excl=$(awk '$3 == "lookup_one_qstr_excl" { print "0x" $1; exit }' /proc/kallsyms)
 complete_walk=$(awk '$3 == "complete_walk" { print "0x" $1; exit }' /proc/kallsyms)
+proc_pid_status=$(awk '$3 == "proc_pid_status" { print "0x" $1; exit }' /proc/kallsyms)
+seq_put_decimal_ull=$(awk '$3 == "seq_put_decimal_ull" { print "0x" $1; exit }' /proc/kallsyms)
 vfs_getattr=$(awk '$3 == "vfs_getattr" { print "0x" $1; exit }' /proc/kallsyms)
 vfs_getattr_nosec=$(awk '$3 == "vfs_getattr_nosec" { print "0x" $1; exit }' /proc/kallsyms)
 inode_permission=$(awk '$3 == "inode_permission" { print "0x" $1; exit }' /proc/kallsyms)
@@ -49,6 +51,12 @@ valid_addr "$vfs_getattr" && valid_addr "$vfs_getattr_nosec" && set -- "$@" \
 valid_addr "$inode_permission" && set -- "$@" "inode_permission_addr=$inode_permission"
 [ "$data_adb_ino" != "0" ] && set -- "$@" "data_adb_ino=$data_adb_ino"
 valid_addr "$getpriority" && set -- "$@" "getpriority_addr=$getpriority"
+if valid_addr "$proc_pid_status" && valid_addr "$seq_put_decimal_ull"; then
+	set -- "$@" "proc_pid_status_addr=$proc_pid_status" \
+		"seq_put_decimal_ull_addr=$seq_put_decimal_ull"
+else
+	echo "warning: tracer hooks disabled (symbols not found)" >&2
+fi
 
 nameidata_flags_off=${NAMEIDATA_FLAGS_OFF:-}
 if [ -z "$nameidata_flags_off" ] && [ -r /sys/kernel/btf/vmlinux ] && command -v python3 >/dev/null 2>&1; then

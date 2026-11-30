@@ -33,3 +33,20 @@ per-app configuration.
 - **Task visibility:** `getpriority(PRIO_USER, <uid>)` for a foreign
   app-range uid returns `-ESRCH`, so hidden apps are not revealed through the
   UID-versus-PackageManager cross-check.
+- **TracerPid isolation:** `/proc/<pid>/status` reports `TracerPid: 0` to
+  untrusted readers for selected processes. Defaults to PID 1 and `zygote*`.
+  Configure with `/proc/sys/kernel/frmd_tracer_pids`: `0` selects all
+  processes, a negative value disables filtering, and a comma-separated list
+  of PIDs or `zygote` selects targets.
+
+## Verification
+
+With the module loaded, run as device root:
+
+```sh
+python3 scripts/tracer_test.py
+```
+
+The script starts traced helper processes, checks default `1,zygote`,
+zygote-only, explicit PID, `0`, `-1`, combined, and invalid writes, then
+restores the previous node value.

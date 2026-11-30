@@ -64,5 +64,11 @@ extern struct kprobe kp_complete_walk;
 extern struct kprobe kp_vfs_getattr;
 extern struct kprobe kp_inode_permission;
 extern struct kprobe kp_getpriority;
+extern struct kprobe kp_proc_pid_status;
+extern struct kprobe kp_seq_put_decimal_ull;
+
+/* Defined in hook_tracer.c */
+int tracer_sysctl_init(void);
+void tracer_sysctl_exit(void);
 
 #endif /* FMRD_COMMON_H */
