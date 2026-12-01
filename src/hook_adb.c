@@ -6,12 +6,33 @@
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/magic.h>
+#include <linux/namei.h>
 
 #include "common.h"
 
 unsigned long data_adb_ino;
+struct super_block* data_sb;
+struct super_block* data_adb_sb;
 unsigned long nameidata_dentry_off = 8;
 unsigned long nameidata_flags_off = 0x38;
+
+void hook_adb_init_sb(void) {
+    struct path p;
+
+    if (kern_path("/data", 0, &p) == 0) {
+        if (p.dentry && !IS_ERR(p.dentry)) WRITE_ONCE(data_sb, p.dentry->d_sb);
+        path_put(&p);
+    }
+
+    if (kern_path("/data/adb", 0, &p) == 0) {
+        if (p.dentry && !IS_ERR(p.dentry)) {
+            WRITE_ONCE(data_adb_sb, p.dentry->d_sb);
+            if (p.dentry->d_inode && !READ_ONCE(data_adb_ino))
+                WRITE_ONCE(data_adb_ino, p.dentry->d_inode->i_ino);
+        }
+        path_put(&p);
+    }
+}
 
 /* Stubs */
 static noinline __nocfi int stub_filename_lookup(int dfd, struct filename* name, unsigned int flags,
@@ -22,6 +43,11 @@ static noinline __nocfi int stub_filename_lookup(int dfd, struct filename* name,
 static noinline __nocfi struct file* stub_do_filp_open(int dfd, struct filename* pathname,
                                                        const struct open_flags* op) {
     return ERR_PTR(-ENOENT);
+}
+
+static noinline __nocfi struct file* stub_do_filp_open_eacces(int dfd, struct filename* pathname,
+                                                              const struct open_flags* op) {
+    return ERR_PTR(-EACCES);
 }
 
 static noinline __nocfi struct dentry* stub_filename_create(int dfd, struct filename* name,
@@ -62,9 +88,12 @@ static noinline __nocfi int stub_complete_walk_eacces(void* nd) { return -EACCES
 
 static noinline __nocfi int stub_complete_walk_enoent(void* nd) { return -ENOENT; }
 
+static noinline __nocfi int stub_link_path_walk(const char* name, void* nd) { return -ENOENT; }
+
 /* Dentry helpers */
 bool is_data_root_dentry(struct dentry* base) {
     struct super_block* sb;
+    struct super_block* expected_sb;
     struct dentry* parent;
 
     if (!base || IS_ERR(base)) return false;
@@ -72,12 +101,17 @@ bool is_data_root_dentry(struct dentry* base) {
     sb = base->d_sb;
     if (!sb || IS_ERR(sb)) return false;
 
-    if (sb->s_magic != F2FS_SUPER_MAGIC && sb->s_magic != EXT4_SUPER_MAGIC) return false;
+    expected_sb = READ_ONCE(data_sb);
+    if (expected_sb) {
+        if (sb != expected_sb) return false;
+    } else if (sb->s_magic != F2FS_SUPER_MAGIC && sb->s_magic != EXT4_SUPER_MAGIC) {
+        return false;
+    }
 
-    if (base->d_parent == base) return true;
+    parent = READ_ONCE(base->d_parent);
+    if (parent == base) return true;
 
-    parent = base->d_parent;
-    if (parent && parent->d_parent == parent && base->d_name.len == 4 &&
+    if (parent && READ_ONCE(parent->d_parent) == parent && base->d_name.len == 4 &&
         ((base->d_name.name[0] | 0x20) == 'd') && ((base->d_name.name[1] | 0x20) == 'a') &&
         ((base->d_name.name[2] | 0x20) == 't') && ((base->d_name.name[3] | 0x20) == 'a'))
         return true;
@@ -87,6 +121,7 @@ bool is_data_root_dentry(struct dentry* base) {
 
 bool is_data_adb_path(const struct path* path) {
     struct dentry* dentry;
+    struct inode* inode;
 
     if (!path || IS_ERR(path)) return false;
 
@@ -97,8 +132,11 @@ bool is_data_adb_path(const struct path* path) {
         ((dentry->d_name.name[1] | 0x20) != 'd') || ((dentry->d_name.name[2] | 0x20) != 'b'))
         return false;
 
-    if (is_data_root_dentry(dentry->d_parent)) {
-        if (dentry->d_inode && !data_adb_ino) data_adb_ino = dentry->d_inode->i_ino;
+    if (is_data_root_dentry(READ_ONCE(dentry->d_parent))) {
+        inode = READ_ONCE(dentry->d_inode);
+        if (inode && !READ_ONCE(data_adb_ino)) WRITE_ONCE(data_adb_ino, inode->i_ino);
+        if (!READ_ONCE(data_adb_sb) && dentry->d_sb && !IS_ERR(dentry->d_sb))
+            WRITE_ONCE(data_adb_sb, dentry->d_sb);
         return true;
     }
 
@@ -132,8 +170,8 @@ static int pre_do_filp_open(struct kprobe* p, struct pt_regs* regs) {
     if (btype == BLOCKED_EXACT_DATA_ADB) {
         const struct open_flags* op = (const struct open_flags*)regs->regs[2];
 
-        if (op && (op->open_flag & O_CREAT))
-            return hijack_call(regs, (unsigned long)stub_filename_create);
+        if (op && (unsigned long)op >= KERNEL_PTR_MIN && (op->open_flag & O_CREAT))
+            return hijack_call(regs, (unsigned long)stub_do_filp_open_eacces);
     }
     return hijack_call(regs, (unsigned long)stub_do_filp_open);
 }
@@ -170,6 +208,7 @@ static int pre_lookup_one_qstr_excl(struct kprobe* p, struct pt_regs* regs) {
 static int pre_complete_walk(struct kprobe* p, struct pt_regs* regs) {
     void* nd = (void*)regs->regs[0];
     struct dentry* dentry;
+    struct inode* inode;
     unsigned int flags;
 
     if (!nd || (unsigned long)nd < KERNEL_PTR_MIN) return 0;
@@ -181,7 +220,12 @@ static int pre_complete_walk(struct kprobe* p, struct pt_regs* regs) {
         ((dentry->d_name.name[1] | 0x20) != 'd') || ((dentry->d_name.name[2] | 0x20) != 'b'))
         return 0;
 
-    if (!is_data_root_dentry(dentry->d_parent)) return 0;
+    if (!is_data_root_dentry(READ_ONCE(dentry->d_parent))) return 0;
+
+    inode = READ_ONCE(dentry->d_inode);
+    if (inode && !READ_ONCE(data_adb_ino)) WRITE_ONCE(data_adb_ino, inode->i_ino);
+    if (!READ_ONCE(data_adb_sb) && dentry->d_sb && !IS_ERR(dentry->d_sb))
+        WRITE_ONCE(data_adb_sb, dentry->d_sb);
 
     if (kernel_getuid(regs) < UNTRUSTED_UID_MIN) return 0;
 
@@ -190,19 +234,45 @@ static int pre_complete_walk(struct kprobe* p, struct pt_regs* regs) {
     return hijack_call(regs, (unsigned long)stub_complete_walk_enoent);
 }
 
+static int pre_link_path_walk(struct kprobe* p, struct pt_regs* regs) {
+    const char* name = (const char*)regs->regs[0];
+    void* nd = (void*)regs->regs[1];
+    const struct path* base = NULL;
+
+    if (!name || IS_ERR(name) || (unsigned long)name < KERNEL_PTR_MIN || !name[0]) return 0;
+
+    if (nd && (unsigned long)nd >= KERNEL_PTR_MIN && nameidata_dentry_off >= sizeof(void*))
+        base = (const struct path*)((const char*)nd + nameidata_dentry_off - sizeof(void*));
+
+    if (fuse_zwc_check_with_base(name, base, regs) != NOT_BLOCKED)
+        return hijack_call(regs, (unsigned long)stub_link_path_walk);
+
+    return 0;
+}
+
 static int pre_inode_permission(struct kprobe* p, struct pt_regs* regs) {
     struct inode* inode;
+    struct super_block* expected_sb;
+    unsigned long ino = READ_ONCE(data_adb_ino);
 
-    if (!data_adb_ino) return 0;
+    if (!ino) return 0;
 
     inode = (struct inode*)regs->regs[1];
     if (!inode || IS_ERR(inode)) return 0;
 
-    if (inode->i_ino != data_adb_ino) return 0;
+    if (inode->i_ino != ino) return 0;
 
-    if (!inode->i_sb ||
-        (inode->i_sb->s_magic != F2FS_SUPER_MAGIC && inode->i_sb->s_magic != EXT4_SUPER_MAGIC))
+    if (!inode->i_sb || IS_ERR(inode->i_sb)) return 0;
+
+    expected_sb = READ_ONCE(data_adb_sb);
+    if (!expected_sb) expected_sb = READ_ONCE(data_sb);
+
+    if (expected_sb) {
+        if (inode->i_sb != expected_sb) return 0;
+    } else if (inode->i_sb->s_magic != F2FS_SUPER_MAGIC &&
+               inode->i_sb->s_magic != EXT4_SUPER_MAGIC) {
         return 0;
+    }
 
     if (kernel_getuid(regs) >= UNTRUSTED_UID_MIN) {
         int mask = (int)regs->regs[2];
@@ -221,4 +291,5 @@ struct kprobe kp_do_filp_open = {.pre_handler = pre_do_filp_open};
 struct kprobe kp_filename_create = {.pre_handler = pre_filename_create};
 struct kprobe kp_lookup_one_qstr_excl = {.pre_handler = pre_lookup_one_qstr_excl};
 struct kprobe kp_complete_walk = {.pre_handler = pre_complete_walk};
+struct kprobe kp_link_path_walk = {.pre_handler = pre_link_path_walk};
 struct kprobe kp_inode_permission = {.pre_handler = pre_inode_permission};

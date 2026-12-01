@@ -5,6 +5,7 @@
 #include <linux/kernel.h>
 #include <linux/kprobes.h>
 #include <linux/kstrtox.h>
+#include <linux/mutex.h>
 #include <linux/pid.h>
 #include <linux/sched.h>
 #include <linux/seq_file.h>
@@ -16,7 +17,7 @@
 
 #define TRACER_PIDS_BUF_LEN 128
 #define TRACER_PIDS_MAX 32
-#define TRACER_SLOTS 32
+#define TRACER_SLOTS 128
 
 struct tracer_config {
     bool all;
@@ -42,6 +43,7 @@ static struct tracer_slot tracer_slots[TRACER_SLOTS];
 static DEFINE_SPINLOCK(tracer_slots_lock);
 
 static char tracer_pids_buf[TRACER_PIDS_BUF_LEN] = "1,zygote";
+static DEFINE_MUTEX(tracer_sysctl_lock);
 static struct ctl_table_header* tracer_sysctl_header;
 
 static void tracer_trim_buf(char* buf) {
@@ -104,35 +106,58 @@ static int tracer_parse(const char* input, struct tracer_config* cfg) {
 
 static int tracer_pids_handler(const struct ctl_table* table, int write, void* buffer, size_t* lenp,
                                loff_t* ppos) {
+    struct ctl_table local_table;
     struct tracer_config new_cfg;
-    char old[TRACER_PIDS_BUF_LEN];
+    char tmp[TRACER_PIDS_BUF_LEN];
     unsigned long flags;
     size_t input_len;
     bool has_newline;
+    size_t i;
     int ret;
 
-    if (!write) return proc_dostring(table, write, buffer, lenp, ppos);
+    if (!write) {
+        mutex_lock(&tracer_sysctl_lock);
+        memcpy(tmp, tracer_pids_buf, sizeof(tmp));
+        mutex_unlock(&tracer_sysctl_lock);
 
-    input_len = *lenp;
-    has_newline = input_len && ((const char*)buffer)[input_len - 1] == '\n';
-    if (input_len > (has_newline ? sizeof(tracer_pids_buf) : sizeof(tracer_pids_buf) - 1))
-        return -EINVAL;
-
-    memcpy(old, tracer_pids_buf, sizeof(old));
-
-    ret = proc_dostring(table, write, buffer, lenp, ppos);
-    if (ret) return ret;
-
-    tracer_trim_buf(tracer_pids_buf);
-    ret = tracer_parse(tracer_pids_buf, &new_cfg);
-    if (ret) {
-        memcpy(tracer_pids_buf, old, sizeof(old));
-        return ret;
+        local_table = *table;
+        local_table.data = tmp;
+        local_table.maxlen = (int)sizeof(tmp);
+        return proc_dostring(&local_table, write, buffer, lenp, ppos);
     }
 
+    if (*ppos != 0) return -EINVAL;
+
+    input_len = *lenp;
+    if (input_len == 0) return -EINVAL;
+
+    has_newline = ((const char*)buffer)[input_len - 1] == '\n';
+    if (input_len > (has_newline ? sizeof(tmp) : sizeof(tmp) - 1)) return -EINVAL;
+
+    for (i = 0; i < input_len; i++) {
+        char c = ((const char*)buffer)[i];
+
+        if (c == '\0' || (c == '\n' && i + 1 < input_len)) return -EINVAL;
+    }
+
+    memset(tmp, 0, sizeof(tmp));
+    local_table = *table;
+    local_table.data = tmp;
+    local_table.maxlen = (int)sizeof(tmp);
+
+    ret = proc_dostring(&local_table, write, buffer, lenp, ppos);
+    if (ret) return ret;
+
+    tracer_trim_buf(tmp);
+    ret = tracer_parse(tmp, &new_cfg);
+    if (ret) return ret;
+
+    mutex_lock(&tracer_sysctl_lock);
     spin_lock_irqsave(&tracer_cfg_lock, flags);
+    memcpy(tracer_pids_buf, tmp, sizeof(tracer_pids_buf));
     tracer_cfg = new_cfg;
     spin_unlock_irqrestore(&tracer_cfg_lock, flags);
+    mutex_unlock(&tracer_sysctl_lock);
 
     return 0;
 }
@@ -256,7 +281,7 @@ struct kprobe kp_seq_put_decimal_ull = {.pre_handler = pre_seq_put_decimal_ull};
 
 static struct ctl_table tracer_sysctl_table[] = {
     {
-        .procname = "frmd_tracer_pids",
+        .procname = "fmrd_tracer_pids",
         .data = tracer_pids_buf,
         .maxlen = (int)sizeof(tracer_pids_buf),
         .mode = 0644,
@@ -267,11 +292,11 @@ static struct ctl_table tracer_sysctl_table[] = {
 int tracer_sysctl_init(void) {
     tracer_sysctl_header = register_sysctl("kernel", tracer_sysctl_table);
     if (!tracer_sysctl_header) {
-        pr_err("cannot register /proc/sys/kernel/frmd_tracer_pids\n");
+        pr_err("cannot register /proc/sys/kernel/fmrd_tracer_pids\n");
         return -ENOMEM;
     }
 
-    pr_info("tracer filter registered: /proc/sys/kernel/frmd_tracer_pids\n");
+    pr_info("tracer filter registered: /proc/sys/kernel/fmrd_tracer_pids\n");
     return 0;
 }
 

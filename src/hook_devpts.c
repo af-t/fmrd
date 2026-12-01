@@ -39,7 +39,7 @@ static int pre_vfs_getattr(struct kprobe* p, struct pt_regs* regs) {
     struct inode* inode;
     unsigned int uid;
 
-    if (!path || IS_ERR(path)) return 0;
+    if (!path || IS_ERR(path) || (unsigned long)path < KERNEL_PTR_MIN) return 0;
 
     /* adb branch first: untrusted callers must never stat /data/adb */
     if (is_data_adb_path(path)) {
@@ -51,6 +51,7 @@ static int pre_vfs_getattr(struct kprobe* p, struct pt_regs* regs) {
 
     /* devpts branch: spoof root-owned PTY uid/gid for untrusted callers */
     if (!vfs_getattr_nosec_addr) return 0;
+    if (!stat || IS_ERR(stat) || (unsigned long)stat < KERNEL_PTR_MIN) return 0;
 
     dentry = path->dentry;
     if (!dentry || IS_ERR(dentry)) return 0;

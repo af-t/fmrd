@@ -16,6 +16,7 @@ static unsigned long inode_permission_addr;
 static unsigned long filename_create_addr;
 static unsigned long lookup_one_qstr_excl_addr;
 static unsigned long complete_walk_addr;
+static unsigned long link_path_walk_addr;
 static unsigned long vfs_getattr_addr;
 static unsigned long proc_pid_status_addr;
 static unsigned long seq_put_decimal_ull_addr;
@@ -30,6 +31,7 @@ module_param(inode_permission_addr, ulong, 0000);
 module_param(filename_create_addr, ulong, 0000);
 module_param(lookup_one_qstr_excl_addr, ulong, 0000);
 module_param(complete_walk_addr, ulong, 0000);
+module_param(link_path_walk_addr, ulong, 0000);
 module_param(proc_pid_status_addr, ulong, 0000);
 module_param(seq_put_decimal_ull_addr, ulong, 0000);
 module_param(data_adb_ino, ulong, 0000);
@@ -48,12 +50,20 @@ int hijack_call(struct pt_regs* regs, unsigned long stub) {
     return 1;
 }
 
+static bool is_bti_landing_pad(unsigned long addr) {
+    u32 insn;
+
+    if (addr < KERNEL_PTR_MIN) return false;
+    insn = le32_to_cpu(*(const __le32*)addr);
+    return (insn & 0xffffff3fU) == 0xd503241fU;
+}
+
 static int register_addr_probe(struct kprobe* kp, unsigned long addr, const char* name) {
     int ret;
 
     kp->addr = (kprobe_opcode_t*)addr;
     ret = register_kprobe(kp);
-    if (ret == -EINVAL) {
+    if (ret == -EINVAL && is_bti_landing_pad(addr)) {
         pr_info("%s probe retrying at %s+4\n", name, name);
         kp->addr = (kprobe_opcode_t*)(addr + 4);
         ret = register_kprobe(kp);
@@ -75,6 +85,8 @@ static int __init fmrd_init(void) {
         pr_err("filename_lookup_addr/getuid_addr parameters are required\n");
         return -EINVAL;
     }
+
+    hook_adb_init_sb();
 
     ret = tracer_sysctl_init();
     if (ret) return ret;
@@ -103,7 +115,12 @@ static int __init fmrd_init(void) {
         if (ret) goto err_complete_walk;
     }
 
-    if (vfs_getattr_addr && vfs_getattr_nosec_addr) {
+    if (link_path_walk_addr) {
+        ret = register_addr_probe(&kp_link_path_walk, link_path_walk_addr, "link_path_walk");
+        if (ret) goto err_link_path_walk;
+    }
+
+    if (vfs_getattr_addr) {
         ret = register_addr_probe(&kp_vfs_getattr, vfs_getattr_addr, "vfs_getattr");
         if (ret) goto err_vfs_getattr;
     }
@@ -137,8 +154,10 @@ err_proc_pid_status:
 err_getpriority:
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
 err_inode_permission:
-    if (vfs_getattr_addr && vfs_getattr_nosec_addr) unregister_kprobe(&kp_vfs_getattr);
+    if (vfs_getattr_addr) unregister_kprobe(&kp_vfs_getattr);
 err_vfs_getattr:
+    if (link_path_walk_addr) unregister_kprobe(&kp_link_path_walk);
+err_link_path_walk:
     if (complete_walk_addr) unregister_kprobe(&kp_complete_walk);
 err_complete_walk:
     if (lookup_one_qstr_excl_addr) unregister_kprobe(&kp_lookup_one_qstr_excl);
@@ -160,7 +179,8 @@ static void __exit fmrd_exit(void) {
     }
     if (getpriority_addr) unregister_kprobe(&kp_getpriority);
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
-    if (vfs_getattr_addr && vfs_getattr_nosec_addr) unregister_kprobe(&kp_vfs_getattr);
+    if (vfs_getattr_addr) unregister_kprobe(&kp_vfs_getattr);
+    if (link_path_walk_addr) unregister_kprobe(&kp_link_path_walk);
     if (complete_walk_addr) unregister_kprobe(&kp_complete_walk);
     if (lookup_one_qstr_excl_addr) unregister_kprobe(&kp_lookup_one_qstr_excl);
     if (filename_create_addr) unregister_kprobe(&kp_filename_create);

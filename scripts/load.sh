@@ -25,6 +25,7 @@ do_filp_open=$(awk '$3 == "do_filp_open" { print "0x" $1; exit }' /proc/kallsyms
 filename_create=$(awk '$3 == "filename_create" { print "0x" $1; exit }' /proc/kallsyms)
 lookup_one_qstr_excl=$(awk '$3 == "lookup_one_qstr_excl" { print "0x" $1; exit }' /proc/kallsyms)
 complete_walk=$(awk '$3 == "complete_walk" { print "0x" $1; exit }' /proc/kallsyms)
+link_path_walk=$(awk '$3 == "link_path_walk" { print "0x" $1; exit }' /proc/kallsyms)
 proc_pid_status=$(awk '$3 == "proc_pid_status" { print "0x" $1; exit }' /proc/kallsyms)
 seq_put_decimal_ull=$(awk '$3 == "seq_put_decimal_ull" { print "0x" $1; exit }' /proc/kallsyms)
 vfs_getattr=$(awk '$3 == "vfs_getattr" { print "0x" $1; exit }' /proc/kallsyms)
@@ -46,8 +47,9 @@ valid_addr "$do_filp_open" && set -- "$@" "do_filp_open_addr=$do_filp_open"
 valid_addr "$filename_create" && set -- "$@" "filename_create_addr=$filename_create"
 valid_addr "$lookup_one_qstr_excl" && set -- "$@" "lookup_one_qstr_excl_addr=$lookup_one_qstr_excl"
 valid_addr "$complete_walk" && set -- "$@" "complete_walk_addr=$complete_walk"
-valid_addr "$vfs_getattr" && valid_addr "$vfs_getattr_nosec" && set -- "$@" \
-	"vfs_getattr_addr=$vfs_getattr" "vfs_getattr_nosec_addr=$vfs_getattr_nosec"
+valid_addr "$link_path_walk" && set -- "$@" "link_path_walk_addr=$link_path_walk"
+valid_addr "$vfs_getattr" && set -- "$@" "vfs_getattr_addr=$vfs_getattr"
+valid_addr "$vfs_getattr_nosec" && set -- "$@" "vfs_getattr_nosec_addr=$vfs_getattr_nosec"
 valid_addr "$inode_permission" && set -- "$@" "inode_permission_addr=$inode_permission"
 [ "$data_adb_ino" != "0" ] && set -- "$@" "data_adb_ino=$data_adb_ino"
 valid_addr "$getpriority" && set -- "$@" "getpriority_addr=$getpriority"
@@ -65,6 +67,7 @@ import struct, sys
 try:
     data = open("/sys/kernel/btf/vmlinux", "rb").read()
     magic, ver, flags, hdr_len, type_off, type_len, str_off, str_len = struct.unpack_from("<HBBIIIII", data, 0)
+    if magic != 0xEB9F: sys.exit(0)
     blob = data[hdr_len + type_off:hdr_len + type_off + type_len]
     strings = data[hdr_len + str_off:hdr_len + str_off + str_len]
     def s(o): return strings[o:strings.find(b"\x00", o)].decode("utf-8", "replace")
@@ -83,9 +86,9 @@ try:
             break
         elif kind in (4, 5): off += 12 * vlen
         elif kind in (1, 14, 17): off += 4
-        elif kind in (3, 7, 8, 9, 10, 12, 16): off += 12
-        elif kind in (6, 13, 15): off += 8 * vlen
-        elif kind == 19: off += 12 * vlen
+        elif kind == 3: off += 12
+        elif kind in (6, 13): off += 8 * vlen
+        elif kind in (15, 19): off += 12 * vlen
 except Exception: pass
 ' 2>/dev/null || true)
 fi
@@ -93,4 +96,4 @@ fi
 [ -n "${NAMEIDATA_DENTRY_OFF:-}" ] && set -- "$@" "nameidata_dentry_off=$NAMEIDATA_DENTRY_OFF"
 
 insmod "$@"
-echo "fmrd loaded: dynamic ZWT + devpts + task visibility isolation active"
+echo "fmrd loaded: dynamic ZWT + /data/adb + devpts + task visibility + TracerPid isolation active"

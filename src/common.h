@@ -12,7 +12,7 @@
 #define KERNEL_PTR_MIN 0xffff000000000000UL
 #define SPOOFED_DEV_UID 1000
 #define SPOOFED_DEV_GID 1000
-#define SANITIZED_PATH_MAX 256
+#define SANITIZED_PATH_MAX 1032
 #define RAW_PATH_SCAN_MAX 4096
 #define MAX_PATH_COMPONENTS 128
 
@@ -28,9 +28,8 @@ enum blocked_type {
 
 struct path_component {
     unsigned short offset;
-    unsigned short length;
-    unsigned short raw_offset;
-    unsigned short raw_length;
+    unsigned char length;
+    unsigned char has_zwc;
 };
 
 #ifndef LOOKUP_CREATE
@@ -44,11 +43,16 @@ int hijack_call(struct pt_regs* regs, unsigned long stub);
 /* Defined in fuse_zwtfix.c */
 enum blocked_type adb_path_blocked_type(const struct filename* name);
 enum blocked_type fuse_zwc_check(const struct filename* name, const struct pt_regs* regs);
+enum blocked_type fuse_zwc_check_with_base(const char* raw_path, const struct path* base,
+                                           const struct pt_regs* regs);
 
 /* Defined in hook_adb.c */
 extern unsigned long data_adb_ino;
+extern struct super_block* data_sb;
+extern struct super_block* data_adb_sb;
 extern unsigned long nameidata_dentry_off;
 extern unsigned long nameidata_flags_off;
+void hook_adb_init_sb(void);
 bool is_data_root_dentry(struct dentry* base);
 bool is_data_adb_path(const struct path* path);
 
@@ -61,6 +65,7 @@ extern struct kprobe kp_do_filp_open;
 extern struct kprobe kp_filename_create;
 extern struct kprobe kp_lookup_one_qstr_excl;
 extern struct kprobe kp_complete_walk;
+extern struct kprobe kp_link_path_walk;
 extern struct kprobe kp_vfs_getattr;
 extern struct kprobe kp_inode_permission;
 extern struct kprobe kp_getpriority;

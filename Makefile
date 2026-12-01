@@ -3,7 +3,7 @@ src/fmrd-y := src/fmrd_main.o src/hook_adb.o src/hook_devpts.o src/hook_getprio.
 
 ccflags-y += -fno-stack-protector
 
-KDIR ?= $(HOME)/kernel/android16-6.12-2025-09_r39
+KDIR ?= $(HOME)/kernel/android16-6.12-2025-09_r40
 ARCH ?= arm64
 LLVM ?= 1
 LLVM_IAS ?= 1

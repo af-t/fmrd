@@ -35,7 +35,7 @@ per-app configuration.
   UID-versus-PackageManager cross-check.
 - **TracerPid isolation:** `/proc/<pid>/status` reports `TracerPid: 0` to
   untrusted readers for selected processes. Defaults to PID 1 and `zygote*`.
-  Configure with `/proc/sys/kernel/frmd_tracer_pids`: `0` selects all
+  Configure with `/proc/sys/kernel/fmrd_tracer_pids`: `0` selects all
   processes, a negative value disables filtering, and a comma-separated list
   of PIDs or `zygote` selects targets.
 

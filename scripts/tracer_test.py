@@ -9,7 +9,7 @@ import signal
 import sys
 import time
 
-NODE = "/proc/sys/kernel/frmd_tracer_pids"
+NODE = "/proc/sys/kernel/fmrd_tracer_pids"
 DEFAULT = "1,zygote"
 UNTRUSTED_UID = 10273
 PR_SET_NAME = 15
