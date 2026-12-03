@@ -26,6 +26,8 @@ filename_create=$(awk '$3 == "filename_create" { print "0x" $1; exit }' /proc/ka
 lookup_one_qstr_excl=$(awk '$3 == "lookup_one_qstr_excl" { print "0x" $1; exit }' /proc/kallsyms)
 complete_walk=$(awk '$3 == "complete_walk" { print "0x" $1; exit }' /proc/kallsyms)
 link_path_walk=$(awk '$3 == "link_path_walk" { print "0x" $1; exit }' /proc/kallsyms)
+fuse_lookup=$(awk '$3 == "fuse_lookup" { print "0x" $1; exit }' /proc/kallsyms)
+fuse_atomic_open=$(awk '$3 == "fuse_atomic_open" { print "0x" $1; exit }' /proc/kallsyms)
 proc_pid_status=$(awk '$3 == "proc_pid_status" { print "0x" $1; exit }' /proc/kallsyms)
 seq_put_decimal_ull=$(awk '$3 == "seq_put_decimal_ull" { print "0x" $1; exit }' /proc/kallsyms)
 vfs_getattr=$(awk '$3 == "vfs_getattr" { print "0x" $1; exit }' /proc/kallsyms)
@@ -48,6 +50,16 @@ valid_addr "$filename_create" && set -- "$@" "filename_create_addr=$filename_cre
 valid_addr "$lookup_one_qstr_excl" && set -- "$@" "lookup_one_qstr_excl_addr=$lookup_one_qstr_excl"
 valid_addr "$complete_walk" && set -- "$@" "complete_walk_addr=$complete_walk"
 valid_addr "$link_path_walk" && set -- "$@" "link_path_walk_addr=$link_path_walk"
+if valid_addr "$fuse_lookup"; then
+	set -- "$@" "fuse_lookup_addr=$fuse_lookup"
+else
+	echo "warning: fuse_lookup not found; symlink ZWC protection disabled" >&2
+fi
+if valid_addr "$fuse_atomic_open"; then
+	set -- "$@" "fuse_atomic_open_addr=$fuse_atomic_open"
+else
+	echo "warning: fuse_atomic_open not found; cached FUSE atomic_open guard disabled" >&2
+fi
 valid_addr "$vfs_getattr" && set -- "$@" "vfs_getattr_addr=$vfs_getattr"
 valid_addr "$vfs_getattr_nosec" && set -- "$@" "vfs_getattr_nosec_addr=$vfs_getattr_nosec"
 valid_addr "$inode_permission" && set -- "$@" "inode_permission_addr=$inode_permission"

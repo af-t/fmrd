@@ -36,6 +36,10 @@ struct path_component {
 #define LOOKUP_CREATE 0x0200
 #endif
 
+#ifndef LOOKUP_IN_ROOT
+#define LOOKUP_IN_ROOT 0x100000
+#endif
+
 /* Defined in fmrd_main.c */
 __nocfi unsigned int kernel_getuid(const struct pt_regs* regs);
 int hijack_call(struct pt_regs* regs, unsigned long stub);
@@ -44,7 +48,8 @@ int hijack_call(struct pt_regs* regs, unsigned long stub);
 enum blocked_type adb_path_blocked_type(const struct filename* name);
 enum blocked_type fuse_zwc_check(const struct filename* name, const struct pt_regs* regs);
 enum blocked_type fuse_zwc_check_with_base(const char* raw_path, const struct path* base,
-                                           const struct pt_regs* regs);
+                                           bool force_base, const struct pt_regs* regs);
+bool fuse_zwc_check_dentry(struct dentry* dentry, const struct pt_regs* regs);
 
 /* Defined in hook_adb.c */
 extern unsigned long data_adb_ino;
@@ -66,6 +71,8 @@ extern struct kprobe kp_filename_create;
 extern struct kprobe kp_lookup_one_qstr_excl;
 extern struct kprobe kp_complete_walk;
 extern struct kprobe kp_link_path_walk;
+extern struct kprobe kp_fuse_lookup;
+extern struct kprobe kp_fuse_atomic_open;
 extern struct kprobe kp_vfs_getattr;
 extern struct kprobe kp_inode_permission;
 extern struct kprobe kp_getpriority;

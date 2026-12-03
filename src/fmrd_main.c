@@ -17,6 +17,8 @@ static unsigned long filename_create_addr;
 static unsigned long lookup_one_qstr_excl_addr;
 static unsigned long complete_walk_addr;
 static unsigned long link_path_walk_addr;
+static unsigned long fuse_lookup_addr;
+static unsigned long fuse_atomic_open_addr;
 static unsigned long vfs_getattr_addr;
 static unsigned long proc_pid_status_addr;
 static unsigned long seq_put_decimal_ull_addr;
@@ -32,6 +34,8 @@ module_param(filename_create_addr, ulong, 0000);
 module_param(lookup_one_qstr_excl_addr, ulong, 0000);
 module_param(complete_walk_addr, ulong, 0000);
 module_param(link_path_walk_addr, ulong, 0000);
+module_param(fuse_lookup_addr, ulong, 0000);
+module_param(fuse_atomic_open_addr, ulong, 0000);
 module_param(proc_pid_status_addr, ulong, 0000);
 module_param(seq_put_decimal_ull_addr, ulong, 0000);
 module_param(data_adb_ino, ulong, 0000);
@@ -120,6 +124,16 @@ static int __init fmrd_init(void) {
         if (ret) goto err_link_path_walk;
     }
 
+    if (fuse_lookup_addr) {
+        ret = register_addr_probe(&kp_fuse_lookup, fuse_lookup_addr, "fuse_lookup");
+        if (ret) goto err_fuse_lookup;
+    }
+
+    if (fuse_atomic_open_addr) {
+        ret = register_addr_probe(&kp_fuse_atomic_open, fuse_atomic_open_addr, "fuse_atomic_open");
+        if (ret) goto err_fuse_atomic_open;
+    }
+
     if (vfs_getattr_addr) {
         ret = register_addr_probe(&kp_vfs_getattr, vfs_getattr_addr, "vfs_getattr");
         if (ret) goto err_vfs_getattr;
@@ -156,6 +170,10 @@ err_getpriority:
 err_inode_permission:
     if (vfs_getattr_addr) unregister_kprobe(&kp_vfs_getattr);
 err_vfs_getattr:
+    if (fuse_atomic_open_addr) unregister_kprobe(&kp_fuse_atomic_open);
+err_fuse_atomic_open:
+    if (fuse_lookup_addr) unregister_kprobe(&kp_fuse_lookup);
+err_fuse_lookup:
     if (link_path_walk_addr) unregister_kprobe(&kp_link_path_walk);
 err_link_path_walk:
     if (complete_walk_addr) unregister_kprobe(&kp_complete_walk);
@@ -180,6 +198,8 @@ static void __exit fmrd_exit(void) {
     if (getpriority_addr) unregister_kprobe(&kp_getpriority);
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
     if (vfs_getattr_addr) unregister_kprobe(&kp_vfs_getattr);
+    if (fuse_atomic_open_addr) unregister_kprobe(&kp_fuse_atomic_open);
+    if (fuse_lookup_addr) unregister_kprobe(&kp_fuse_lookup);
     if (link_path_walk_addr) unregister_kprobe(&kp_link_path_walk);
     if (complete_walk_addr) unregister_kprobe(&kp_complete_walk);
     if (lookup_one_qstr_excl_addr) unregister_kprobe(&kp_lookup_one_qstr_excl);

@@ -90,6 +90,17 @@ static noinline __nocfi int stub_complete_walk_enoent(void* nd) { return -ENOENT
 
 static noinline __nocfi int stub_link_path_walk(const char* name, void* nd) { return -ENOENT; }
 
+static noinline __nocfi struct dentry* stub_fuse_lookup(struct inode* dir, struct dentry* entry,
+                                                        unsigned int flags) {
+    return ERR_PTR(-ENOENT);
+}
+
+static noinline __nocfi int stub_fuse_atomic_open(struct inode* dir, struct dentry* entry,
+                                                  struct file* file, unsigned int flags,
+                                                  umode_t mode) {
+    return -ENOENT;
+}
+
 /* Dentry helpers */
 bool is_data_root_dentry(struct dentry* base) {
     struct super_block* sb;
@@ -216,6 +227,9 @@ static int pre_complete_walk(struct kprobe* p, struct pt_regs* regs) {
     dentry = *(struct dentry**)((char*)nd + nameidata_dentry_off);
     if (!dentry || IS_ERR(dentry)) return 0;
 
+    if (fuse_zwc_check_dentry(dentry, regs))
+        return hijack_call(regs, (unsigned long)stub_complete_walk_enoent);
+
     if (dentry->d_name.len != 3 || ((dentry->d_name.name[0] | 0x20) != 'a') ||
         ((dentry->d_name.name[1] | 0x20) != 'd') || ((dentry->d_name.name[2] | 0x20) != 'b'))
         return 0;
@@ -238,14 +252,37 @@ static int pre_link_path_walk(struct kprobe* p, struct pt_regs* regs) {
     const char* name = (const char*)regs->regs[0];
     void* nd = (void*)regs->regs[1];
     const struct path* base = NULL;
+    bool force_base = false;
 
     if (!name || IS_ERR(name) || (unsigned long)name < KERNEL_PTR_MIN || !name[0]) return 0;
 
-    if (nd && (unsigned long)nd >= KERNEL_PTR_MIN && nameidata_dentry_off >= sizeof(void*))
-        base = (const struct path*)((const char*)nd + nameidata_dentry_off - sizeof(void*));
+    if (nd && (unsigned long)nd >= KERNEL_PTR_MIN && nameidata_dentry_off >= sizeof(void*)) {
+        unsigned int flags = *(unsigned int*)((const char*)nd + nameidata_flags_off);
 
-    if (fuse_zwc_check_with_base(name, base, regs) != NOT_BLOCKED)
+        base = (const struct path*)((const char*)nd + nameidata_dentry_off - sizeof(void*));
+        force_base = (flags & LOOKUP_IN_ROOT) != 0;
+    }
+
+    if (fuse_zwc_check_with_base(name, base, force_base, regs) != NOT_BLOCKED)
         return hijack_call(regs, (unsigned long)stub_link_path_walk);
+
+    return 0;
+}
+
+static int pre_fuse_lookup(struct kprobe* p, struct pt_regs* regs) {
+    struct dentry* entry = (struct dentry*)regs->regs[1];
+
+    if (fuse_zwc_check_dentry(entry, regs))
+        return hijack_call(regs, (unsigned long)stub_fuse_lookup);
+
+    return 0;
+}
+
+static int pre_fuse_atomic_open(struct kprobe* p, struct pt_regs* regs) {
+    struct dentry* entry = (struct dentry*)regs->regs[1];
+
+    if (fuse_zwc_check_dentry(entry, regs))
+        return hijack_call(regs, (unsigned long)stub_fuse_atomic_open);
 
     return 0;
 }
@@ -292,4 +329,6 @@ struct kprobe kp_filename_create = {.pre_handler = pre_filename_create};
 struct kprobe kp_lookup_one_qstr_excl = {.pre_handler = pre_lookup_one_qstr_excl};
 struct kprobe kp_complete_walk = {.pre_handler = pre_complete_walk};
 struct kprobe kp_link_path_walk = {.pre_handler = pre_link_path_walk};
+struct kprobe kp_fuse_lookup = {.pre_handler = pre_fuse_lookup};
+struct kprobe kp_fuse_atomic_open = {.pre_handler = pre_fuse_atomic_open};
 struct kprobe kp_inode_permission = {.pre_handler = pre_inode_permission};
