@@ -11,6 +11,10 @@
 static unsigned long filename_lookup_addr;
 static unsigned long do_filp_open_addr;
 static unsigned long getpriority_addr;
+static unsigned long setpriority_addr;
+static unsigned long ioprio_set_addr;
+static unsigned long ioprio_get_addr;
+static unsigned long check_kill_permission_addr;
 static unsigned long getuid_addr;
 static unsigned long inode_permission_addr;
 static unsigned long filename_create_addr;
@@ -28,6 +32,10 @@ module_param(do_filp_open_addr, ulong, 0000);
 module_param(vfs_getattr_addr, ulong, 0000);
 module_param(vfs_getattr_nosec_addr, ulong, 0000);
 module_param(getpriority_addr, ulong, 0000);
+module_param(setpriority_addr, ulong, 0000);
+module_param(ioprio_set_addr, ulong, 0000);
+module_param(ioprio_get_addr, ulong, 0000);
+module_param(check_kill_permission_addr, ulong, 0000);
 module_param(getuid_addr, ulong, 0000);
 module_param(inode_permission_addr, ulong, 0000);
 module_param(filename_create_addr, ulong, 0000);
@@ -41,6 +49,9 @@ module_param(seq_put_decimal_ull_addr, ulong, 0000);
 module_param(data_adb_ino, ulong, 0000);
 module_param(nameidata_dentry_off, ulong, 0000);
 module_param(nameidata_flags_off, ulong, 0000);
+module_param(cred_uid_off, ulong, 0000);
+module_param(cred_suid_off, ulong, 0000);
+module_param(cred_euid_off, ulong, 0000);
 
 noinline __nocfi unsigned int kernel_getuid(const struct pt_regs* regs) {
     long (*fn)(const struct pt_regs*) = (void*)getuid_addr;
@@ -149,6 +160,27 @@ static int __init fmrd_init(void) {
         if (ret) goto err_getpriority;
     }
 
+    if (setpriority_addr) {
+        ret = register_addr_probe(&kp_setpriority, setpriority_addr, "setpriority");
+        if (ret) goto err_setpriority;
+    }
+
+    if (ioprio_set_addr) {
+        ret = register_addr_probe(&kp_ioprio_set, ioprio_set_addr, "ioprio_set");
+        if (ret) goto err_ioprio_set;
+    }
+
+    if (ioprio_get_addr) {
+        ret = register_addr_probe(&kp_ioprio_get, ioprio_get_addr, "ioprio_get");
+        if (ret) goto err_ioprio_get;
+    }
+
+    if (check_kill_permission_addr) {
+        ret = register_addr_probe(&kp_check_kill_permission, check_kill_permission_addr,
+                                  "check_kill_permission");
+        if (ret) goto err_check_kill_permission;
+    }
+
     if (proc_pid_status_addr && seq_put_decimal_ull_addr) {
         ret = register_addr_probe(&kp_proc_pid_status, proc_pid_status_addr, "proc_pid_status");
         if (ret) goto err_proc_pid_status;
@@ -165,6 +197,15 @@ static int __init fmrd_init(void) {
 err_seq_put_decimal_ull:
     unregister_kprobe(&kp_proc_pid_status);
 err_proc_pid_status:
+    if (check_kill_permission_addr) unregister_kprobe(&kp_check_kill_permission);
+err_check_kill_permission:
+    if (ioprio_get_addr) unregister_kprobe(&kp_ioprio_get);
+err_ioprio_get:
+    if (ioprio_set_addr) unregister_kprobe(&kp_ioprio_set);
+err_ioprio_set:
+    if (setpriority_addr) unregister_kprobe(&kp_setpriority);
+err_setpriority:
+    if (getpriority_addr) unregister_kprobe(&kp_getpriority);
 err_getpriority:
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
 err_inode_permission:
@@ -195,6 +236,10 @@ static void __exit fmrd_exit(void) {
         unregister_kprobe(&kp_seq_put_decimal_ull);
         unregister_kprobe(&kp_proc_pid_status);
     }
+    if (check_kill_permission_addr) unregister_kprobe(&kp_check_kill_permission);
+    if (ioprio_get_addr) unregister_kprobe(&kp_ioprio_get);
+    if (ioprio_set_addr) unregister_kprobe(&kp_ioprio_set);
+    if (setpriority_addr) unregister_kprobe(&kp_setpriority);
     if (getpriority_addr) unregister_kprobe(&kp_getpriority);
     if (inode_permission_addr) unregister_kprobe(&kp_inode_permission);
     if (vfs_getattr_addr) unregister_kprobe(&kp_vfs_getattr);

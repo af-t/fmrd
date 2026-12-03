@@ -64,6 +64,11 @@ bool is_data_adb_path(const struct path* path);
 /* Defined in hook_devpts.c */
 extern unsigned long vfs_getattr_nosec_addr;
 
+/* Defined in hook_getprio.c */
+extern unsigned long cred_uid_off;
+extern unsigned long cred_suid_off;
+extern unsigned long cred_euid_off;
+
 /* kprobe structs: defined in feature files, registered in fmrd_main.c */
 extern struct kprobe kp_filename_lookup;
 extern struct kprobe kp_do_filp_open;
@@ -76,6 +81,10 @@ extern struct kprobe kp_fuse_atomic_open;
 extern struct kprobe kp_vfs_getattr;
 extern struct kprobe kp_inode_permission;
 extern struct kprobe kp_getpriority;
+extern struct kprobe kp_setpriority;
+extern struct kprobe kp_ioprio_set;
+extern struct kprobe kp_ioprio_get;
+extern struct kprobe kp_check_kill_permission;
 extern struct kprobe kp_proc_pid_status;
 extern struct kprobe kp_seq_put_decimal_ull;
 

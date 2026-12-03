@@ -34,6 +34,10 @@ vfs_getattr=$(awk '$3 == "vfs_getattr" { print "0x" $1; exit }' /proc/kallsyms)
 vfs_getattr_nosec=$(awk '$3 == "vfs_getattr_nosec" { print "0x" $1; exit }' /proc/kallsyms)
 inode_permission=$(awk '$3 == "inode_permission" { print "0x" $1; exit }' /proc/kallsyms)
 getpriority=$(awk '$3 == "__arm64_sys_getpriority" { print "0x" $1; exit }' /proc/kallsyms)
+setpriority=$(awk '$3 == "__arm64_sys_setpriority" { print "0x" $1; exit }' /proc/kallsyms)
+ioprio_set=$(awk '$3 == "__arm64_sys_ioprio_set" { print "0x" $1; exit }' /proc/kallsyms)
+ioprio_get=$(awk '$3 == "__arm64_sys_ioprio_get" { print "0x" $1; exit }' /proc/kallsyms)
+check_kill_permission=$(awk '$3 == "check_kill_permission" { print "0x" $1; exit }' /proc/kallsyms)
 getuid=$(awk '$3 == "__arm64_sys_getuid" { print "0x" $1; exit }' /proc/kallsyms)
 data_adb_ino=$(stat -c %i /data/adb 2>/dev/null || echo 0)
 restore_kptr
@@ -65,6 +69,10 @@ valid_addr "$vfs_getattr_nosec" && set -- "$@" "vfs_getattr_nosec_addr=$vfs_geta
 valid_addr "$inode_permission" && set -- "$@" "inode_permission_addr=$inode_permission"
 [ "$data_adb_ino" != "0" ] && set -- "$@" "data_adb_ino=$data_adb_ino"
 valid_addr "$getpriority" && set -- "$@" "getpriority_addr=$getpriority"
+valid_addr "$setpriority" && set -- "$@" "setpriority_addr=$setpriority"
+valid_addr "$ioprio_set" && set -- "$@" "ioprio_set_addr=$ioprio_set"
+valid_addr "$ioprio_get" && set -- "$@" "ioprio_get_addr=$ioprio_get"
+valid_addr "$check_kill_permission" && set -- "$@" "check_kill_permission_addr=$check_kill_permission"
 if valid_addr "$proc_pid_status" && valid_addr "$seq_put_decimal_ull"; then
 	set -- "$@" "proc_pid_status_addr=$proc_pid_status" \
 		"seq_put_decimal_ull_addr=$seq_put_decimal_ull"
@@ -72,39 +80,55 @@ else
 	echo "warning: tracer hooks disabled (symbols not found)" >&2
 fi
 
-nameidata_flags_off=${NAMEIDATA_FLAGS_OFF:-}
-if [ -z "$nameidata_flags_off" ] && [ -r /sys/kernel/btf/vmlinux ] && command -v python3 >/dev/null 2>&1; then
-	nameidata_flags_off=$(python3 -c '
-import struct, sys
+btf_offsets=""
+if [ -r /sys/kernel/btf/vmlinux ] && command -v python3 >/dev/null 2>&1; then
+	btf_offsets=$(python3 -c '
+import struct
 try:
     data = open("/sys/kernel/btf/vmlinux", "rb").read()
     magic, ver, flags, hdr_len, type_off, type_len, str_off, str_len = struct.unpack_from("<HBBIIIII", data, 0)
-    if magic != 0xEB9F: sys.exit(0)
+    if magic != 0xEB9F: raise SystemExit(0)
     blob = data[hdr_len + type_off:hdr_len + type_off + type_len]
     strings = data[hdr_len + str_off:hdr_len + str_off + str_len]
     def s(o): return strings[o:strings.find(b"\x00", o)].decode("utf-8", "replace")
     off = 0
+    out = {}
     while off < len(blob):
         name_off, info, size = struct.unpack_from("<III", blob, off)
         off += 12
         kind, kflag, vlen = (info >> 24) & 0x1F, info >> 31, info & 0xFFFF
-        if kind in (4, 5) and s(name_off) == "nameidata":
+        if kind in (4, 5) and s(name_off) in ("nameidata", "cred"):
+            sname = s(name_off)
             for _ in range(vlen):
                 m_name, _, m_off = struct.unpack_from("<III", blob, off)
                 off += 12
-                if s(m_name) == "flags":
-                    print(hex((m_off & 0xFFFFFF if kflag else m_off) // 8))
-                    sys.exit(0)
-            break
+                m = s(m_name)
+                val = hex((m_off & 0xFFFFFF if kflag else m_off) // 8)
+                if sname == "nameidata" and m == "flags":
+                    out.setdefault("nameidata_flags_off", val)
+                elif sname == "cred" and m in ("uid", "suid", "euid"):
+                    out.setdefault("cred_" + m + "_off", val)
+            if len(out) == 4:
+                break
         elif kind in (4, 5): off += 12 * vlen
         elif kind in (1, 14, 17): off += 4
         elif kind == 3: off += 12
         elif kind in (6, 13): off += 8 * vlen
         elif kind in (15, 19): off += 12 * vlen
+    for k, v in out.items():
+        print(f"{k}={v}")
 except Exception: pass
 ' 2>/dev/null || true)
 fi
-[ -n "$nameidata_flags_off" ] && set -- "$@" "nameidata_flags_off=$nameidata_flags_off"
+if [ -n "${NAMEIDATA_FLAGS_OFF:-}" ]; then
+	set -- "$@" "nameidata_flags_off=$NAMEIDATA_FLAGS_OFF"
+fi
+for kv in $btf_offsets; do
+	case "$kv" in
+		nameidata_flags_off=*) [ -z "${NAMEIDATA_FLAGS_OFF:-}" ] && set -- "$@" "$kv" ;;
+		*) set -- "$@" "$kv" ;;
+	esac
+done
 [ -n "${NAMEIDATA_DENTRY_OFF:-}" ] && set -- "$@" "nameidata_dentry_off=$NAMEIDATA_DENTRY_OFF"
 
 insmod "$@"

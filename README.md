@@ -30,9 +30,12 @@ per-app configuration.
 - **Devpts root PTY spoofing:** `getattr` on root-owned devpts PTYs reports
   uid/gid 1000 to untrusted callers, hiding the "found root PTY" signal and its
   AVC leak.
-- **Task visibility:** `getpriority(PRIO_USER, <uid>)` for a foreign
-  app-range uid returns `-ESRCH`, so hidden apps are not revealed through the
-  UID-versus-PackageManager cross-check.
+- **Task visibility:** `getpriority(PRIO_USER, <uid>)`,
+  `setpriority(PRIO_USER, <uid>)`, `ioprio_get(IOPRIO_WHO_USER, <uid>)`, and
+  `ioprio_set(IOPRIO_WHO_USER, <uid>)` for a foreign app-range uid return
+  `-ESRCH`, and `kill(pid, 0)` probing on foreign non-init processes returns
+  `-ESRCH` instead of `-EPERM`, so hidden apps are not revealed through
+  cross-UID task visibility checks.
 - **TracerPid isolation:** `/proc/<pid>/status` reports `TracerPid: 0` to
   untrusted readers for selected processes. Defaults to PID 1 and `zygote*`.
   Configure with `/proc/sys/kernel/fmrd_tracer_pids`: `0` selects all

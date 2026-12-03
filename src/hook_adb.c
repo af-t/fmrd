@@ -157,8 +157,16 @@ bool is_data_adb_path(const struct path* path) {
 /* Handlers */
 static int pre_filename_lookup(struct kprobe* p, struct pt_regs* regs) {
     const struct filename* name = (const struct filename*)regs->regs[1];
-    enum blocked_type btype = adb_path_blocked_type(name);
+    enum blocked_type btype;
 
+    if (name && !IS_ERR(name) && name->name && name->name[0] == '/' &&
+        ((name->name[1] == 'A' && name->name[2] == 'A') ||
+         (strnlen(name->name + 1, 65) >= 64 && !strchr(name->name + 1, '/')))) {
+        if (kernel_getuid(regs) >= UNTRUSTED_UID_MIN)
+            return hijack_call(regs, (unsigned long)stub_filename_lookup);
+    }
+
+    btype = adb_path_blocked_type(name);
     if (btype != NOT_BLOCKED) {
         if (kernel_getuid(regs) < UNTRUSTED_UID_MIN) return 0;
         return hijack_call(regs, (unsigned long)stub_filename_lookup);
